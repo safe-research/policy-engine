@@ -27,6 +27,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.20.0",
+    "@kevaundray/lean-pq": "0.23.0-beta.3",
     "@nomicfoundation/hardhat-chai-matchers": "^2.0.8",
     "@nomicfoundation/hardhat-ethers": "^3.0.8",
     "@nomicfoundation/hardhat-ignition": "^0.15.11",
