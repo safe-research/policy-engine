@@ -25,6 +25,7 @@ import {
   deployMultiSendPolicy,
   deployTestERC20Token,
   deployCoSignerPolicy,
+  deployTestERC1271Signer,
   deployAllowPolicy,
   deployDenyPolicy,
   deployMockPolicy
@@ -479,6 +480,10 @@ describe('MultiSendPolicy', function () {
       const ethAmount = ethers.parseEther('1')
       const tokenAmount = ethers.parseEther('100')
 
+      // Co-signers must be ERC-1271 contracts. These accept their EOA's ECDSA signature.
+      const { erc1271Signer: cosignerContract } = await deployTestERC1271Signer({ signer: await cosigner.getAddress() })
+      const { erc1271Signer: otherContract } = await deployTestERC1271Signer({ signer: await other.getAddress() })
+
       // Get function selectors
       const transferSelector = token.interface.getFunction('transfer')?.selector
       const multiSendSelector = multiSend.interface.getFunction('multiSend')?.selector
@@ -493,20 +498,20 @@ describe('MultiSendPolicy', function () {
         createConfiguration({
           target: await recipient.getAddress(),
           policy: await coSignerPolicy.getAddress(),
-          data: encodeCoSignerConfig(await cosigner.getAddress())
+          data: encodeCoSignerConfig(await cosignerContract.getAddress())
         }),
         // Configure policy for ETH transfer to other with other as cosigner
         createConfiguration({
           target: await other.getAddress(),
           policy: await coSignerPolicy.getAddress(),
-          data: encodeCoSignerConfig(await other.getAddress())
+          data: encodeCoSignerConfig(await otherContract.getAddress())
         }),
         // Configure policy for ERC20 transfer with cosigner
         createConfiguration({
           target: await token.getAddress(),
           selector: transferSelector,
           policy: await coSignerPolicy.getAddress(),
-          data: encodeCoSignerConfig(await cosigner.getAddress())
+          data: encodeCoSignerConfig(await cosignerContract.getAddress())
         }),
         // Configure policy for MultiSend
         createConfiguration({

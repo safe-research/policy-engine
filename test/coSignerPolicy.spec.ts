@@ -24,8 +24,12 @@ import {
   deploySafePolicyGuard,
   deployAllowPolicy,
   deployCoSignerPolicy,
-  deployMultiSendPolicy
+  deployMultiSendPolicy,
+  deployTestERC1271Signer
 } from './deploy'
+
+// A leanSPHINCS signer's EIP-1271 signature is 5646 bytes.
+const LEAN_SPHINCS_SIGNATURE_LENGTH = 5646
 
 describe('CoSignerPolicy', function () {
   async function fixture() {
@@ -58,6 +62,11 @@ describe('CoSignerPolicy', function () {
     // Deploy AllowPolicy contract
     const { allowPolicy } = await deployAllowPolicy()
 
+    // Co-signers must be ERC-1271 contracts. These accept their EOA's ECDSA signature, optionally
+    // padded, standing in for post-quantum signers.
+    const { erc1271Signer: cosignerContract } = await deployTestERC1271Signer({ signer: await cosigner.getAddress() })
+    const { erc1271Signer: otherContract } = await deployTestERC1271Signer({ signer: await other.getAddress() })
+
     // Fund the Safe with some ETH
     await owner.sendTransaction({
       to: await safe.getAddress(),
@@ -68,8 +77,10 @@ describe('CoSignerPolicy', function () {
       deployer,
       owner,
       cosigner,
+      cosignerContract,
       recipient,
       other,
+      otherContract,
       safe,
       safeProxyFactory,
       safeSingleton,
@@ -84,7 +95,8 @@ describe('CoSignerPolicy', function () {
 
   describe('Integration with SafePolicyGuard', function () {
     it('Should allow transaction when co-signed by configured co-signer', async function () {
-      const { owner, cosigner, recipient, safePolicyGuard, safe, coSignerPolicy } = await loadFixture(fixture)
+      const { owner, cosigner, cosignerContract, recipient, safePolicyGuard, safe, coSignerPolicy } =
+        await loadFixture(fixture)
 
       const amount = ethers.parseEther('1')
 
@@ -93,7 +105,7 @@ describe('CoSignerPolicy', function () {
         createConfiguration({
           target: await recipient.getAddress(),
           policy: await coSignerPolicy.getAddress(),
-          data: encodeCoSignerConfig(await cosigner.getAddress())
+          data: encodeCoSignerConfig(await cosignerContract.getAddress())
         })
       ]
 
@@ -139,7 +151,7 @@ describe('CoSignerPolicy', function () {
     })
 
     it('Should not allow transaction without co-signer signature', async function () {
-      const { owner, cosigner, recipient, safePolicyGuard, safe, coSignerPolicy } = await loadFixture(fixture)
+      const { owner, cosignerContract, recipient, safePolicyGuard, safe, coSignerPolicy } = await loadFixture(fixture)
 
       const amount = ethers.parseEther('1')
 
@@ -149,7 +161,7 @@ describe('CoSignerPolicy', function () {
           target: await recipient.getAddress(),
           selector: '0x00000000',
           policy: await coSignerPolicy.getAddress(),
-          data: encodeCoSignerConfig(await cosigner.getAddress())
+          data: encodeCoSignerConfig(await cosignerContract.getAddress())
         })
       ]
 
@@ -171,7 +183,8 @@ describe('CoSignerPolicy', function () {
     })
 
     it('Should not allow transaction with wrong co-signer signature', async function () {
-      const { owner, cosigner, recipient, other, safePolicyGuard, safe, coSignerPolicy } = await loadFixture(fixture)
+      const { owner, cosignerContract, recipient, other, safePolicyGuard, safe, coSignerPolicy } =
+        await loadFixture(fixture)
 
       const amount = ethers.parseEther('1')
 
@@ -181,7 +194,7 @@ describe('CoSignerPolicy', function () {
           target: await recipient.getAddress(),
           selector: '0x00000000',
           policy: await coSignerPolicy.getAddress(),
-          data: encodeCoSignerConfig(await cosigner.getAddress())
+          data: encodeCoSignerConfig(await cosignerContract.getAddress())
         })
       ]
 
@@ -220,7 +233,17 @@ describe('CoSignerPolicy', function () {
     })
 
     it('Should allow transaction with different co-signers for different targets', async function () {
-      const { owner, cosigner, recipient, other, safePolicyGuard, safe, coSignerPolicy } = await loadFixture(fixture)
+      const {
+        owner,
+        cosigner,
+        cosignerContract,
+        recipient,
+        other,
+        otherContract,
+        safePolicyGuard,
+        safe,
+        coSignerPolicy
+      } = await loadFixture(fixture)
 
       const amount = ethers.parseEther('1')
 
@@ -229,12 +252,12 @@ describe('CoSignerPolicy', function () {
         createConfiguration({
           target: await recipient.getAddress(),
           policy: await coSignerPolicy.getAddress(),
-          data: encodeCoSignerConfig(await cosigner.getAddress())
+          data: encodeCoSignerConfig(await cosignerContract.getAddress())
         }),
         createConfiguration({
           target: await other.getAddress(),
           policy: await coSignerPolicy.getAddress(),
-          data: encodeCoSignerConfig(await other.getAddress())
+          data: encodeCoSignerConfig(await otherContract.getAddress())
         })
       ]
 
@@ -334,14 +357,13 @@ describe('CoSignerPolicy', function () {
           coSignerPolicy.interface.encodeErrorResult('NoCosignerConfigured', [])
         )
     })
-  })
 
-  describe('getCoSigner', function () {
-    it("Should report the co-signer from the policy guard's configuration", async function () {
-      const { deployer, owner, cosigner, recipient, safePolicyGuard, safe, coSignerPolicy } = await loadFixture(fixture)
-      const accessSelector = await (await ethers.getContractFactory('TestAccessSelector')).deploy()
-      const access = await accessSelector.create(await recipient.getAddress(), '0x00000000', SafeOperation.Call)
+    it('Should reject an EOA co-signer, even with a valid ECDSA signature', async function () {
+      // Only ERC-1271 is checked. `configure` accepts an address without code, but the check then
+      // fails closed: an EOA's signature relies on secp256k1 and could be forged.
+      const { owner, cosigner, recipient, safePolicyGuard, safe, coSignerPolicy } = await loadFixture(fixture)
 
+      const amount = ethers.parseEther('1')
       await enableGuard({
         owners: [owner],
         safe,
@@ -355,17 +377,129 @@ describe('CoSignerPolicy', function () {
         ]
       })
 
+      const transfer = buildSafeTransaction({
+        to: await recipient.getAddress(),
+        value: amount,
+        data: '0x',
+        nonce: await safe.nonce()
+      })
+      const coSignature = await safeSignTypedData(cosigner, await safe.getAddress(), transfer)
+      // The signature is a valid 65-byte ECDSA signature by the configured co-signer.
+      expect(ethers.dataLength(coSignature.data)).to.equal(65)
+      expect(
+        ethers.recoverAddress(
+          await safe.getTransactionHash(
+            transfer.to!,
+            transfer.value!,
+            transfer.data!,
+            transfer.operation!,
+            transfer.safeTxGas!,
+            transfer.baseGas!,
+            transfer.gasPrice!,
+            transfer.gasToken!,
+            transfer.refundReceiver!,
+            transfer.nonce
+          ),
+          coSignature.data
+        )
+      ).to.equal(await cosigner.getAddress())
+
+      await expect(
+        execTransaction({
+          owners: [owner],
+          safe,
+          to: await recipient.getAddress(),
+          value: amount,
+          additionalData: coSignature.data
+        })
+      )
+        .to.be.revertedWithCustomError(safePolicyGuard, 'PolicyReverted')
+        .withArgs(await coSignerPolicy.getAddress(), coSignerPolicy.interface.encodeErrorResult('Unauthorized', []))
+    })
+
+    it('Should accept a co-signature the size of a leanSPHINCS signature', async function () {
+      const { owner, cosigner, cosignerContract, recipient, safePolicyGuard, safe, coSignerPolicy } =
+        await loadFixture(fixture)
+
+      const amount = ethers.parseEther('1')
+      await enableGuard({
+        owners: [owner],
+        safe,
+        safePolicyGuard,
+        configurations: [
+          createConfiguration({
+            target: await recipient.getAddress(),
+            policy: await coSignerPolicy.getAddress(),
+            data: encodeCoSignerConfig(await cosignerContract.getAddress())
+          })
+        ]
+      })
+
+      const transfer = buildSafeTransaction({
+        to: await recipient.getAddress(),
+        value: amount,
+        data: '0x',
+        nonce: await safe.nonce()
+      })
+      const { data: ecdsaSignature } = await safeSignTypedData(cosigner, await safe.getAddress(), transfer)
+      const coSignature = ethers.concat([
+        ecdsaSignature,
+        ethers.randomBytes(LEAN_SPHINCS_SIGNATURE_LENGTH - ethers.dataLength(ecdsaSignature))
+      ])
+      expect(ethers.dataLength(coSignature)).to.equal(LEAN_SPHINCS_SIGNATURE_LENGTH)
+
+      const before = await ethers.provider.getBalance(await recipient.getAddress())
+      await execTransaction({
+        owners: [owner],
+        safe,
+        to: await recipient.getAddress(),
+        value: amount,
+        additionalData: coSignature
+      })
+      expect((await ethers.provider.getBalance(await recipient.getAddress())) - before).to.equal(amount)
+    })
+  })
+
+  describe('getCoSigner', function () {
+    it("Should report the co-signer from the policy guard's configuration", async function () {
+      const { deployer, owner, cosignerContract, recipient, safePolicyGuard, safe, coSignerPolicy } =
+        await loadFixture(fixture)
+      const accessSelector = await (await ethers.getContractFactory('TestAccessSelector')).deploy()
+      const access = await accessSelector.create(await recipient.getAddress(), '0x00000000', SafeOperation.Call)
+
+      await enableGuard({
+        owners: [owner],
+        safe,
+        safePolicyGuard,
+        configurations: [
+          createConfiguration({
+            target: await recipient.getAddress(),
+            policy: await coSignerPolicy.getAddress(),
+            data: encodeCoSignerConfig(await cosignerContract.getAddress())
+          })
+        ]
+      })
+
       // Queried by `deployer`, not the guard: the namespace comes from the argument.
       expect(await coSignerPolicy.connect(deployer).getCoSigner(safePolicyGuard, safe, access)).to.equal(
-        await cosigner.getAddress()
+        await cosignerContract.getAddress()
       )
       expect(await coSignerPolicy.connect(deployer).getCoSigner(deployer, safe, access)).to.equal(ZeroAddress)
     })
   })
   describe('Co-Signature Replay', function () {
     it('Should not let a batch spend the same co-signature more than once', async function () {
-      const { owner, cosigner, recipient, safePolicyGuard, safe, coSignerPolicy, multiSend, multiSendPolicy } =
-        await loadFixture(fixture)
+      const {
+        owner,
+        cosigner,
+        cosignerContract,
+        recipient,
+        safePolicyGuard,
+        safe,
+        coSignerPolicy,
+        multiSend,
+        multiSendPolicy
+      } = await loadFixture(fixture)
 
       const amount = ethers.parseEther('1')
       const multiSendSelector = multiSend.interface.getFunction('multiSend')?.selector
@@ -374,7 +508,7 @@ describe('CoSignerPolicy', function () {
         createConfiguration({
           target: await recipient.getAddress(),
           policy: await coSignerPolicy.getAddress(),
-          data: encodeCoSignerConfig(await cosigner.getAddress())
+          data: encodeCoSignerConfig(await cosignerContract.getAddress())
         }),
         createConfiguration({
           target: await multiSend.getAddress(),
@@ -429,14 +563,15 @@ describe('CoSignerPolicy', function () {
     })
 
     it('Should record a co-signature as spent once used', async function () {
-      const { owner, cosigner, recipient, safePolicyGuard, safe, coSignerPolicy } = await loadFixture(fixture)
+      const { owner, cosigner, cosignerContract, recipient, safePolicyGuard, safe, coSignerPolicy } =
+        await loadFixture(fixture)
 
       const amount = ethers.parseEther('1')
       const configurations = [
         createConfiguration({
           target: await recipient.getAddress(),
           policy: await coSignerPolicy.getAddress(),
-          data: encodeCoSignerConfig(await cosigner.getAddress())
+          data: encodeCoSignerConfig(await cosignerContract.getAddress())
         })
       ]
       await enableGuard({ owners: [owner], safe, safePolicyGuard, configurations })
