@@ -94,13 +94,13 @@ A policy decides on the transaction tuple the guard hands it. In the cases below
 | [`ERC20TransferPolicy`](./contracts/policies/ERC20TransferPolicy.sol) | Restricts ERC-20 transfer recipients to an allowlist, open-ended or single-use. |
 | [`ERC20ApprovePolicy`](./contracts/policies/ERC20ApprovePolicy.sol) | Restricts ERC-20 approval spenders to an allowlist, open-ended or single-use. Revoking an allowance is always permitted. |
 | [`MultiSendPolicy`](./contracts/policies/MultiSendPolicy.sol) | Applies the Safe's policies to each sub-transaction of a `multiSend` batch. |
-| [`CoSignerPolicy`](./contracts/policies/CoSignerPolicy.sol) | Requires a co-signature over the transaction, spent on use. Transaction path only. |
+| [`CoSignerPolicy`](./contracts/policies/CoSignerPolicy.sol) | Requires a co-signature over the transaction from an EIP-1271 contract co-signer, spent on use. Transaction path only. |
 | [`IncreasedThresholdPolicy`](./contracts/policies/IncreasedThresholdPolicy.sol) | Requires more owner signatures than the Safe's threshold, spent on use. Transaction path only. |
 | [`SafenetPolicy`](./contracts/policies/SafenetPolicy.sol) | Requires a [Safenet](https://github.com/safe-research/safenet) FROST threshold-signature attestation. Transaction path only. |
 
 Allowlist and grant state is namespaced by `(policy guard, safe)`, so a policy contract is shared across Safes without them interfering. Single-use grants are spent during the pre-execution check, which is why the guard's atomicity requirements (`safeTxGas == 0`, and the after-execution hooks) matter: a failed execution rolls the spend back with it.
 
-`CoSignerPolicy` takes the co-signature from the policy context and checks it against the Safe transaction hash of the checked call, rebuilt with every gas and refund field zero. Under `MultiSendPolicy` that is each sub-transaction's own hash at the batch's nonce, not the hash of the batch. A co-signer without code signs that hash directly: 65 bytes `r, s, v`, with `v` 27 or 28 and a low `s`. A co-signer with code is checked through ERC-1271, with the context passed as the signature. Safe's other owner signature encodings (`eth_sign`, approved hash, contract signature) are not accepted and fail with `Unauthorized()`, the same error as a wrong signer.
+`CoSignerPolicy` takes the co-signature from the policy context and checks it against the Safe transaction hash of the checked call, rebuilt with every gas and refund field zero. Under `MultiSendPolicy` that is each sub-transaction's own hash at the batch's nonce, not the hash of the batch. The co-signer must be a contract, such as a leanSPHINCS signer or a Safe whose owners use a post-quantum signature scheme. It is checked through ERC-1271 only, with the context passed as the signature. There is no ECDSA path, because secp256k1 is no longer considered secure: an EOA can be configured as the co-signer, but every transaction on that access selector then fails with `Unauthorized()`. Safe's owner signature encodings (`eth_sign`, approved hash, contract signature) are not accepted either and fail with the same error as a wrong signer.
 
 ### Access Selectors
 
