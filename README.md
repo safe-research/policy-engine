@@ -82,6 +82,10 @@ A policy decides on the transaction tuple the guard hands it. In the cases below
 * **Selector `0x00000000` is not an empty-calldata marker.** Empty calldata and calldata starting with four zero bytes both decode to it, so they resolve to the same key. A policy meant to allow only plain transfers must check `data.length == 0`, as `NativeTransferPolicy` does. `AllowPolicy` and `OneTimeAllowPolicy` do not, so on that key they also authorize a call that runs the target's fallback or a function whose selector is zero.
 * **A batch is checked against the Safe's state from before it runs.** `MultiSendPolicy` checks every sub-transaction before any of them executes, so a policy that reads Safe state sees it as it was before the batch, not as earlier sub-transactions leave it. With `IncreasedThresholdPolicy`, a batch that raises the threshold and then makes a gated transfer has the transfer checked against the old threshold, so it executes with fewer signatures than the policy would ask for once the batch has run. Removing an owner earlier in the batch has the same effect: that owner's signature still counts. Change the threshold and owners in a transaction of their own.
 
+#### Security of `SafenetPolicy`
+
+`SafenetPolicy` and the vendored Safenet libraries it uses ([`FROST`](./contracts/libraries/FROST.sol), [`Secp256k1`](./contracts/libraries/Secp256k1.sol)) verify FROST(secp256k1, SHA-256) threshold signatures, so all of the policy's security rests on the secp256k1 elliptic curve. 256-bit elliptic-curve cryptography, secp256k1 included, is no longer considered secure. An attacker who can break it can derive a Safenet group's secret key from its public key and forge an attestation for any transaction.
+
 ### Policies
 
 | Policy | Enforces |
@@ -96,7 +100,7 @@ A policy decides on the transaction tuple the guard hands it. In the cases below
 | [`MultiSendPolicy`](./contracts/policies/MultiSendPolicy.sol) | Applies the Safe's policies to each sub-transaction of a `multiSend` batch. |
 | [`CoSignerPolicy`](./contracts/policies/CoSignerPolicy.sol) | Requires a co-signature over the transaction, spent on use. Transaction path only. |
 | [`IncreasedThresholdPolicy`](./contracts/policies/IncreasedThresholdPolicy.sol) | Requires more owner signatures than the Safe's threshold, spent on use. Transaction path only. |
-| [`SafenetPolicy`](./contracts/policies/SafenetPolicy.sol) | Requires a [Safenet](https://github.com/safe-research/safenet) FROST threshold-signature attestation. Transaction path only. |
+| [`SafenetPolicy`](./contracts/policies/SafenetPolicy.sol) | Requires a [Safenet](https://github.com/safe-research/safenet) FROST threshold-signature attestation. Transaction path only. **Not secure on its own**: it relies on secp256k1, which is no longer considered secure. See [Security of `SafenetPolicy`](#security-of-safenetpolicy). |
 
 Allowlist and grant state is namespaced by `(policy guard, safe)`, so a policy contract is shared across Safes without them interfering. Single-use grants are spent during the pre-execution check, which is why the guard's atomicity requirements (`safeTxGas == 0`, and the after-execution hooks) matter: a failed execution rolls the spend back with it.
 
@@ -190,7 +194,7 @@ Note: If the Safe reactivates the guard, this policy should be removed. This nee
 
 ## Deployment note
 
-Contracts compile for the **Cancun** EVM. `SafenetPolicy` depends on the vendored Safenet crypto libraries, which use `mcopy`, so chains that have not activated Cancun are not deployment targets.
+Contracts compile for the **Cancun** EVM. `SafenetPolicy` depends on the vendored Safenet crypto libraries, which use `mcopy`, so chains that have not activated Cancun are not deployment targets. `SafenetPolicy` relies on secp256k1, which is no longer considered secure: see [Security of `SafenetPolicy`](#security-of-safenetpolicy).
 
 Every change to the guard changes its bytecode and therefore its CREATE2 address. Existing deployments must be redeployed and Safes re-pointed at the new address; a Safe keeps referencing whichever address it was given.
 
