@@ -36,7 +36,7 @@ const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccoun
     networks = {}
   }
 
-  const deployContract = async (contract: string, args: unknown[] = []) => {
+  const deployContract = async (contract: string, args: unknown[] = []): Promise<string> => {
     const { address } = await deployments.deploy(contract, {
       from: deployer,
       args: args,
@@ -59,6 +59,8 @@ const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccoun
         console.error(`Verification failed for ${contract} at ${address}:`, error)
       }
     }
+
+    return address
   }
 
   const recordNetworks = () => {
@@ -67,11 +69,9 @@ const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccoun
   }
 
   // Guard
-  if (DEMO) {
-    await deployContract('AppSafePolicyGuard', [POLICIES_CONFIG_DELAY, POLICIES_CONFIG_EXPIRY])
-  } else {
-    await deployContract('SafePolicyGuard', [POLICIES_CONFIG_DELAY, POLICIES_CONFIG_EXPIRY])
-  }
+  const guard = DEMO
+    ? await deployContract('AppSafePolicyGuard', [POLICIES_CONFIG_DELAY, POLICIES_CONFIG_EXPIRY])
+    : await deployContract('SafePolicyGuard', [POLICIES_CONFIG_DELAY, POLICIES_CONFIG_EXPIRY])
 
   // Policies
   await deployContract('AllowPolicy')
@@ -84,6 +84,8 @@ const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccoun
   await deployContract('ERC20TransferPolicy')
   await deployContract('MultiSendPolicy')
   await deployContract('NativeTransferPolicy')
+  // Bound to the guard above, so it is redeployed with it.
+  await deployContract('AllOfPolicy', [guard])
 
   if (Object.values(SAFENET).every((value) => value !== undefined && value !== '')) {
     await deployContract('SafenetPolicy', [
