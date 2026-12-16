@@ -149,7 +149,7 @@ The same cases stand behind `WAIVED-EC-1`.
 | `EngineCheckHavoc.conf` | `EngineCheckHavoc.spec` | 2 | `R-EC-3`, `R-EC-12` green |
 | `EngineCheckInv.conf` | `EngineCheckFrame.spec` | 1 | `INV-EC-1` green, the induction base and all seven induction nodes |
 | `EngineCheckLaw.conf` | `EngineCheck.spec` | 10 | `R-EC-2`, `R-EC-4`, `R-EC-9` to `R-EC-11`, `R-EC-13`, `R-EC-16` green |
-| `EngineCheckNative.conf` | `EngineCheckNative.spec` | 1 | `W-EC-1` green |
+| `EngineCheckNative.conf` | `EngineCheckNative.spec` | 2 | `W-EC-1` green in class (h): NativeTransferPolicy on the CALL fallback denies a call carrying calldata (`R_EC_nativeFallbackDeniesCalldata`) and passes a plain transfer (`W_EC_1_h_plainTransfer`) |
 | `EngineCheckNested.conf` | `EngineCheck.spec` | 5 | green: every top-level policy invocation carries the caller's own arguments on the owner path (`R_EC_7`) and on the module path, the module coming from state (`R_EC_7_module`); the owner-path context is the envelope payload when present and empty otherwise (`R_EC_8_owner`); witnesses that the mid-check state is reached through the hook (`W_EC_1_g`) and that a nested engine call targeting the hatch is refused when the top-level check is module-authorised (`W_EC_1_j`) |
 | `EngineCheckNestedRecur.conf` | `EngineCheck.spec` | 6 | `R-EC-5` to `R-EC-8` green, at `contract_recursion_limit 1` with an asserted summary bound, which the `limit 2` confs do not converge under |
 | `EngineCheckWitness.conf` | `EngineCheck.spec` | 10 | `W-EC-1` green in every class this conf witnesses; `W_EC_1_f_policyReverted` is an unsatisfiable witness, the PolicyReverted form of class (f) in section 3.1; class (l) green |
@@ -162,7 +162,7 @@ The same cases stand behind `WAIVED-S-4`.
 
 | id | claim | discharge |
 |---|---|---|
-| `B-2` | NativeTransferPolicy shared access key: any value-bearing CALL whose calldata starts with `0x00000000` shares the access key of empty calldata. #104 documents the neighbouring case, a target's fallback function serving calls its selector never named, and `README.md:74` the collision at `address(0)`; neither states this one, which is about the calldata rather than the target | documentation finding, open |
+| `B-2` | NativeTransferPolicy shared access key: any value-bearing CALL whose calldata starts with `0x00000000` shares the access key of empty calldata. #104 documents the neighbouring case, a target's fallback function serving calls its selector never named, and `README.md:74` the collision at `address(0)`; neither states this one, which is about the calldata rather than the target | documentation finding, closed by #167 and #171 |
 | `B-4` | IncreasedThresholdPolicy source comment: the comment claims fail-closed behaviour on non-zero refund fields; the code is not fail-closed there. `contracts/policies/` is byte-identical between 177de07 and 405ba1d, so the comment still stands | documentation finding, open |
 | `L-EC-2` | Module path: `module == msg.sender` of `execTransactionFromModule`, an enabled non-zero module (`ModuleManager.sol:104-107`) | test/moduleConfigurationBlocked.spec.ts |
 | `L-EC-3` | Both guard slots hold the same `SafePolicyGuard` (the root `README.md` both-guards warning) | job [153a4e74](https://prover.certora.com/output/950385/153a4e7461db4d81b165be9857a518a9?anonymousKey=c81d731883c1ca1a0fd0472c89794114eb791e28) |
@@ -190,11 +190,11 @@ The same cases stand behind `WAIVED-S-4`.
 | `AllowWitness.conf` | `Allow.spec` | 1 | `W-ALLOW-1` green |
 | `Deny.conf` | `Deny.spec` | 2 | `R-DENY-1` green |
 | `DenyWitness.conf` | `Deny.spec` | 1 | `W-DENY-1` green |
-| `NativeTransfer.conf` | `NativeTransfer.spec` | 7 | `R-NATIVE-1`, `R-NATIVE-2`, `W-NATIVE-1` green |
+| `NativeTransfer.conf` | `NativeTransfer.spec` | 12 | `R-NATIVE-1`, `R-NATIVE-2`, `W-NATIVE-1` green; the `_empty*` companions carry the empty-buffer cases L-POL-CTX drops |
 | `OneTimeAllow.conf` | `OneTimeAllow.spec` | 12 | `R-OTA-1` to `R-OTA-5`, `W-OTA-1` green; `R-OTA-3`'s independence from `data` rests on L-POL-CTX, whose measurement did not cover the data buffers |
 | `AllowedModule.conf` | `AllowedModule.spec` | 11 | `R-AMOD-1` to `R-AMOD-3`, `INV-AMOD-1`, `W-AMOD-1` green; `R-AMOD-1`'s independence from `data` rests on L-POL-CTX, whose measurement did not cover the data buffers |
 
-Tests: `test/nativeTransferPolicy.spec.ts`, the op-mask case behind `R-NATIVE-2`.
+Tests: `test/nativeTransferPolicy.spec.ts`, the op-mask case behind `R-NATIVE-2`, and the #167 cases that pin the revert reasons the rules leave open: "Should not allow a value-bearing call that carries calldata", "Should not accept configuration data" and "Should reject a DELEGATECALL when called directly".
 
 Tests: `test/oneTimeAllowPolicy.spec.ts`, one decoder case, for the boundary behind `R-OTA-4`.
 
@@ -207,20 +207,20 @@ The grant rollback behind `R-OTA-2` is tested in `test/safePolicyGuardExecution.
 | id | claim | discharge |
 |---|---|---|
 | `B-6` | AllowedModulePolicy ignores `access`: the allowlist is keyed per `(guard, safe, module)`; `configure` ignores `access`. Unchanged on `main` | documentation finding, open |
-| `L-POL-2` | The companion rule's four access words are pinned to concrete non-canonical instances: 2^217, 2^200, 2^216 and 2^224 | job [7a510af2](https://prover.certora.com/output/950385/7a510af231a74154bc9259278e5e32b7?anonymousKey=875075a643c737e76b16e6f1ba72aab875c66182) |
-| `L-POL-3` | Exact bitvector modelling for the NativeTransfer scene | job [7a510af2](https://prover.certora.com/output/950385/7a510af231a74154bc9259278e5e32b7?anonymousKey=875075a643c737e76b16e6f1ba72aab875c66182) |
+| `L-POL-2` | The companion rule's four access words are pinned to concrete non-canonical instances: 2^217, 2^200, 2^216 and 2^224 | job [79bcebe6](https://prover.certora.com/output/950385/79bcebe67be24993a77d6f74b84678a5?anonymousKey=520c65bb31496cb72ccea88b653ef0e957c6dd4b) |
+| `L-POL-3` | Exact bitvector modelling for the NativeTransfer scene | job [79bcebe6](https://prover.certora.com/output/950385/79bcebe67be24993a77d6f74b84678a5?anonymousKey=520c65bb31496cb72ccea88b653ef0e957c6dd4b) |
 | `L-POL-4` | The loop and hashing template keys carried into the OneTimeAllow and AllowedModule confs | job [772d811a](https://prover.certora.com/output/950385/772d811a12c2438fb997f1bab37458bd?anonymousKey=63f6e9088b09a47ce78b016f567b982e4d2431af) |
 | `L-POL-5` | The decode characterisations of `R_OTA_4` and `R_AMOD_2` are stated in the raw-reader vocabulary rather than in a re-implementation of `abi.decode` | job [772d811a](https://prover.certora.com/output/950385/772d811a12c2438fb997f1bab37458bd?anonymousKey=63f6e9088b09a47ce78b016f567b982e4d2431af) |
-| `L-POL-6` | The typed revert-iff rules `R_ALLOW_1`, `R_DENY_1`, `R_NATIVE_1` and `R_NATIVE_2` range over canonical ABI encodings of the parameter tuple, not raw calldata, which `calldataarg` widens to encodings solc's decoder rejects; their `_anyCalldata` twins take the raw domain | argument |
+| `L-POL-6` | The typed revert-iff rules `R_ALLOW_1`, `R_DENY_1`, `R_NATIVE_1` and `R_NATIVE_2`, with the NativeTransfer `_empty*`, `_calldata` and `_delegateCall` companions, range over canonical ABI encodings of the parameter tuple, not raw calldata, which `calldataarg` widens to encodings solc's decoder rejects; their `_anyCalldata` twins take the raw domain | argument |
 | `L-POL-7` | Exact bitvector modelling for every `satisfy` rule in the unit, with the `assert` rules left on the default encoding in `Allow.conf` and `Deny.conf` | job [1dad762d](https://prover.certora.com/output/950385/1dad762d6a0d410b963792b88e971a5b?anonymousKey=005f8d141665d81eeabd2cc51d814e80d9d1e997) |
 | `L-POL-8` | Per-unit instance of L-W0-HASH and the loop template keys: executions hashing a `bytes` longer than 3200 bytes are dropped. The bound is inert in this unit, no policy it verifies and no rule of its specs hashing a variable-length value, so the revert-iff rows hold at every calldata length | job [982fe202](https://prover.certora.com/output/950385/982fe20275cc42a594f7bcf1c4edc770?anonymousKey=a4a2e30026bd3e8512daeb011d79ad84ff36578a) |
 | `L-POL-9` | The typed-argument rules of `OneTimeAllow.spec` and `AllowedModule.spec` take CVL arguments instead of `calldataarg`, so they quantify over canonically decodable tuples, the OneTimeAllow and AllowedModule instance of L-POL-6 | job [772d811a](https://prover.certora.com/output/950385/772d811a12c2438fb997f1bab37458bd?anonymousKey=63f6e9088b09a47ce78b016f567b982e4d2431af) |
 | `L-POL-10` | Exact bitvector modelling for both grant-policy scenes, the OneTimeAllow and AllowedModule instance of L-W0-BITWISE and of the stateless-policy entries L-POL-3 and L-POL-7 | job [772d811a](https://prover.certora.com/output/950385/772d811a12c2438fb997f1bab37458bd?anonymousKey=63f6e9088b09a47ce78b016f567b982e4d2431af) |
-| `L-POL-CTX` | Prover unsoundness of section 6.3, a property of the prover rather than of the files that cite it: under `precise_bitwise_ops: true` on 8.19.1 the `assert` model reaches no empty free CVL `bytes`, so an `assert` rule with two or more free `bytes` and any external call drops every input pair in which exactly one buffer is empty. Every rule of that shape under the flag is exposed, whether or not its own file cites this id. With the flag off that model is sound for an `assert` and unsound for a `satisfy` instead. L-POL-CTX-M measures 26 of the 27 rules this row left unmeasured | argument: the measured flag-on / flag-off pair of section 6.3 |
+| `L-POL-CTX` | Prover unsoundness of section 6.3, a property of the prover rather than of the files that cite it: under `precise_bitwise_ops: true` on 8.19.1 the `assert` model reaches no empty free CVL `bytes` unless a `require` pins its length, so an `assert` rule with a free `bytes` and any external call drops every input in which that buffer is empty: a single free `bytes`, either buffer of a pair, and both buffers of a pair together (probe job [bb85ea2d](https://prover.certora.com/output/950385/bb85ea2d221d4b0896e0eea20f402b6f?anonymousKey=cd52efc71b4929df7e414b916a5e39117af98718), `P_N2_dataEmpty` and `P_N1_bothEmpty`, whose conf is not part of this tree). Every rule of that shape under the flag is exposed, whether or not its own file cites this id; the enumeration of section 6.3 counts only the pair shape. With the flag off that model is sound for an `assert` and unsound for a `satisfy` instead. L-POL-CTX-M measures 26 of the 27 rules this row left unmeasured | argument: the measured flag-on / flag-off pair of section 6.3 |
 | `W-ALLOW-1` | a `checkTransaction` returning `MAGIC` with `value > 0`, `data.length >= 4`, `module != 0` | witness row |
 | `W-AMOD-1` | a check returning `MAGIC`, and configure-then-check under the same sender and a different access selector | witness row |
 | `W-DENY-1` | a non-reverting `checkTransaction` returning zero on the shape W-ALLOW-1 pins | witness row |
-| `W-NATIVE-1` | a check returning `MAGIC` with `value > 0`, and one on DELEGATECALL | witness row |
+| `W-NATIVE-1` | a plain transfer, CALL with `value > 0` and empty `data`, returning `MAGIC` | witness row |
 | `W-OTA-1` | a check returning `MAGIC`, and two-step configure-then-check liveness | witness row |
 
 ### ERC20 policies
