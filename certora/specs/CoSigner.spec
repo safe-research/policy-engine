@@ -5,7 +5,7 @@
 // `nonce` and `getTransactionHash` are the shipped package's own code. File-wide assumptions: L-HASHBLIND
 // (no rule here may rest on comparing two Safe-style offset-30 hashes, the L-BIND-9 defect), L-COS-1 (the
 // free signature-verdict oracle), L-COS-3, L-COS-4, L-COS-5, L-COS-6, L-COS-11, L-COS-12, L-COS-13,
-// L-BIND-9, WAIVED-H-3, WAIVED-H-9.
+// L-BIND-9, WAIVED-H-3.
 
 using RealSafeHarness as realSafe;
 using LibHarness as lib;
@@ -33,19 +33,20 @@ function sigVerdict(address signer, bytes32 hash, bytes signature) returns bool 
 }
 
 methods {
-    // The summarized signature verdict (L-COS-1), at the internal library call site `:72`.
+    // The summarized signature verdict (L-COS-1), at the internal library call site `:84`.
     function SignatureChecker.isValidSignatureNow(address signer, bytes32 hash, bytes memory signature) internal returns (bool)
         => sigVerdict(signer, hash, signature);
 
-    // The two ISafe calls (`:53-65`) are view, hence STATICCALLs: Safe v1.5.0's own body when `safe` is that Safe, a
+    // The two ISafe calls (`:65-78`) are view, hence STATICCALLs: Safe v1.5.0's own body when `safe` is that Safe, a
     // havoced return with no state effect otherwise.
     function _.nonce() external => DISPATCH [ RealSafeHarness._ ] default NONDET;
     function _.getTransactionHash(
         address,uint256,bytes,CoSignerPolicy.Operation,uint256,uint256,uint256,address,address,uint256
     ) external => DISPATCH [ RealSafeHarness._ ] default NONDET;
 
-    // The policy's own view surface; `getCoSigner` reads `msg.sender`, so it is not envfree.
+    // The policy's own view surface, both keyed on an explicit guard.
     function isCoSignatureSpent(address, address, bytes32) external returns (bool) envfree;
+    function getCoSigner(address, address, AccessSelector.T) external returns (address) envfree;
 
     // Safe v1.5.0 reads; `getTransactionHash` and `domainSeparator` read `chainid()`, so they take an env.
     function realSafe.nonce() external returns (uint256) envfree;
@@ -61,7 +62,7 @@ definition MAGIC() returns bytes4 = to_bytes4(
 );
 
 // H'(k), used by the rule headers below, is the Safe transaction hash of (to, value, data, operation)
-// with the five gas and refund fields zeroed, at nonce k (CoSignerPolicy.sol:53-65).
+// with the five gas and refund fields zeroed, at nonce k (CoSignerPolicy.sol:65-78).
 
 // The two private mappings, read by direct storage access (D-007); $spent's getter is itself pinned by
 // R_COS_4_gettersAgree.
@@ -72,12 +73,11 @@ definition spentOf(address g, address s, bytes32 h) returns bool = currentContra
 // underlying `uint256`, so `==` on the type is that comparison.
 definition sameKey(AccessSelector.T x, AccessSelector.T y) returns bool = x == y;
 
-// The address boundary solc's memory decoder enforces on `abi.decode(data, (address))` (`:85`).
+// The address boundary solc's memory decoder enforces on `abi.decode(data, (address))` (`:97`).
 definition TWO_160() returns mathint = 1461501637330902918203684832716283019655932542976;   // 2^160
 
-// R-COS-1: with the nonce advanced, checkTransaction succeeds iff it is unpaid, a cosigner is configured, the verdict
-// for (cosigner, H'(nonce-1), context) accepts and that hash is unspent, and it then returns MAGIC; module is free
-// (D-006).
+// R-COS-1: with the nonce advanced, checkTransaction succeeds iff it is unpaid, module is 0, a cosigner is configured,
+// the verdict for (cosigner, H'(nonce-1), context) accepts and that hash is unspent, and it then returns MAGIC.
 rule R_COS_1(
     env e,
     address safe,
@@ -109,10 +109,10 @@ rule R_COS_1(
 
     assert MAGIC() == to_bytes4(0xcbd11d55),
         "IPolicy.checkTransaction.selector is 0xcbd11d55";
-    assert !reverted => (e.msg.value == 0 && cs != 0 && v && !spentBefore),
-        "a checkTransaction that authorizes had zero value, a configured cosigner, an accepting verdict and an unspent hash";
-    assert (e.msg.value == 0 && cs != 0 && v && !spentBefore) => !reverted,
-        "checkTransaction authorizes whenever value is zero, a cosigner is configured, the verdict accepts and the hash is unspent";
+    assert !reverted => (e.msg.value == 0 && module == 0 && cs != 0 && v && !spentBefore),
+        "a checkTransaction that authorizes had zero value, no module, a configured cosigner, an accepting verdict and an unspent hash";
+    assert (e.msg.value == 0 && module == 0 && cs != 0 && v && !spentBefore) => !reverted,
+        "checkTransaction authorizes whenever value is zero, module is 0, a cosigner is configured, the verdict accepts and the hash is unspent";
     assert !reverted => r == MAGIC(),
         "CoSignerPolicy.checkTransaction returns the magic value on success";
 }
@@ -146,16 +146,16 @@ rule R_COS_1_emptyContext(
     bytes4 r = checkTransaction@withrevert(e, safe, to, value, data, op, module, context, access);
     bool reverted = lastReverted;
 
-    assert !reverted => (e.msg.value == 0 && cs != 0 && v && !spentBefore),
+    assert !reverted => (e.msg.value == 0 && module == 0 && cs != 0 && v && !spentBefore),
         "an empty context authorizes only if the verdict accepts the empty signature for the configured cosigner";
-    assert (e.msg.value == 0 && cs != 0 && v && !spentBefore) => !reverted,
-        "with an empty context the same four conditions are still sufficient";
+    assert (e.msg.value == 0 && module == 0 && cs != 0 && v && !spentBefore) => !reverted,
+        "with an empty context the same five conditions are still sufficient";
     assert !reverted => r == MAGIC(),
         "CoSignerPolicy.checkTransaction returns the magic value on success with an empty context";
 }
 
 // R-COS-1 at nonce == 0: an un-advanced Safe nonce denies before any policy storage is read, so a policy that rebuilt
-// the hash at nonce() fails here.
+// the hash at nonce() fails here; module is 0 so the module check cannot be the cause.
 rule R_COS_1_zeroNonce(
     env e,
     address safe,
@@ -168,6 +168,7 @@ rule R_COS_1_zeroNonce(
     AccessSelector.T access
 ) {
     require safe == realSafe;
+    require module == 0;
     require !capCalled;
     require realSafe.nonce() == 0;
 
@@ -187,6 +188,30 @@ rule R_COS_1_anyCalldata(env e, calldataarg args) {
         "CoSignerPolicy.checkTransaction is non-payable for every raw calldata";
     assert !reverted => r == MAGIC(),
         "on any calldata, a non-reverting checkTransaction returns the magic value";
+}
+
+// R-COS-1 (module path): any module != 0 reverts before the signature verdict is consulted, over an arbitrary safe,
+// whatever the verdict, cosigner and spent state.
+rule R_COS_1_module(
+    env e,
+    address safe,
+    address to,
+    uint256 value,
+    bytes data,
+    CoSignerPolicy.Operation op,
+    address module,
+    bytes context,
+    AccessSelector.T access
+) {
+    require module != 0;
+    require !capCalled;
+
+    checkTransaction@withrevert(e, safe, to, value, data, op, module, context, access);
+
+    assert lastReverted,
+        "CoSignerPolicy rejects every module transaction: ModulePathUnsupported";
+    assert !capCalled,
+        "the module check denies before the signature verdict is consulted";
 }
 
 // R-COS-2: an authorizing call consulted the verdict about exactly the configured cosigner, the hash at nonce() - 1
@@ -407,13 +432,12 @@ rule R_COS_4_configureKeys(
         "configure writes only the cosigner of its own guard, Safe and access selector";
 }
 
-// R-COS-4 (reader agreement): the two shipped getters name the slots this spec reads by direct storage access (D-007),
-// getCoSigner keyed on the caller rather than an explicit guard.
-rule R_COS_4_gettersAgree(env e, address g, address safe, bytes32 h, AccessSelector.T access) {
+// R-COS-4 (reader agreement): the two shipped getters name the slots this spec reads by direct storage access (D-007).
+rule R_COS_4_gettersAgree(address g, address safe, bytes32 h, AccessSelector.T access) {
     assert isCoSignatureSpent(g, safe, h) == spentOf(g, safe, h),
         "isCoSignatureSpent reads exactly $spent[policyGuard][safe][safeTxHash]";
-    assert getCoSigner(e, safe, access) == cosignerOf(e.msg.sender, safe, access),
-        "getCoSigner reads $cosigners[msg.sender][safe][access]: it is keyed on the caller";
+    assert getCoSigner(g, safe, access) == cosignerOf(g, safe, access),
+        "getCoSigner reads exactly $cosigners[policyGuard][safe][access]";
 }
 
 // R-COS-5: configure(safe, access, data) reverts iff it is paid, data is shorter than 32 bytes or its first word is not
@@ -463,27 +487,4 @@ rule W_COS_1(
 
     satisfy r == MAGIC() && capCalled && capVerdict && spentOf(e.msg.sender, safe, capHash),
         "a co-signed owner transaction authorizes and spends the hash";
-}
-
-// W-COS-1 witness (W_COS_1b), the formal statement of D-006's premise: in isolation this policy authorizes a call with
-// module != 0, since it never reads module; the guard's empty context is what fails closed.
-rule W_COS_1b(
-    env e,
-    address safe,
-    address to,
-    uint256 value,
-    bytes data,
-    CoSignerPolicy.Operation op,
-    address module,
-    bytes context,
-    AccessSelector.T access
-) {
-    require safe == realSafe;
-    require module != 0;
-    require realSafe.nonce() >= 1;
-
-    bytes4 r = checkTransaction(e, safe, to, value, data, op, module, context, access);
-
-    satisfy r == MAGIC() && capCalled && capVerdict && capSigLen == 65,
-        "in isolation CoSignerPolicy authorizes a module transaction carrying a 65-byte co-signature (D-006): the module path fails closed only through the guard";
 }

@@ -73,7 +73,7 @@ function sigVerdict(address signer, bytes32 hash, bytes signature) returns bool 
 }
 
 methods {
-    // The summarized signature verdict (L-COS-1); internal library call site, `:72`.
+    // The summarized signature verdict (L-COS-1); internal library call site, `:84`.
     function SignatureChecker.isValidSignatureNow(address signer, bytes32 hash, bytes memory signature) internal returns (bool)
         => sigVerdict(signer, hash, signature);
 

@@ -1,8 +1,8 @@
 // CoSignerModulePath.spec: R-COS-6, that through the guard a module transaction is never authorized by CoSignerPolicy:
-// SafePolicyGuard.sol:256 passes _emptyContext() on the module path, so no co-signature reaches the policy (D-006).
-// Scene: the guard harness, the real CoSignerPolicy and Safe v1.5.0 itself through RealSafeHarness, entering at
-// checkModuleTransaction. Conf: CoSignerModulePath. File-wide assumptions: L-COS-1, L-COS-2 (with ERC-1271 cosigners
-// the residual WAIVED-H-3), L-COS-3, L-COS-5, L-COS-6, L-COS-8, L-COS-9, L-COS-10.
+// the guard records its `module` argument (SafePolicyGuard.sol:255), the engine forwards it (PolicyEngine.sol:200) and
+// the policy rejects any non-zero module (CoSignerPolicy.sol:62). Scene: the guard harness, the real CoSignerPolicy and
+// Safe v1.5.0 itself through RealSafeHarness, entering at checkModuleTransaction. Conf: CoSignerModulePath. File-wide
+// assumptions: L-COS-1, L-COS-3, L-COS-5, L-COS-8, L-COS-9, L-COS-10.
 
 import "Vocabulary.spec";
 
@@ -14,7 +14,7 @@ using RealSafeHarness as realSafe;
 
 persistent ghost mapping(address => mapping(bytes32 => mapping(bytes => bool))) V;
 
-// Only capCalled and capSigLen are read here; the others keep this summary body identical to CoSigner.spec's.
+// Only capCalled is read here; the others keep this summary body identical to CoSigner.spec's.
 persistent ghost bool capCalled;
 persistent ghost address capSigner;
 persistent ghost bytes32 capHash;
@@ -33,7 +33,7 @@ function sigVerdict(address signer, bytes32 hash, bytes signature) returns bool 
 }
 
 methods {
-    // The summarized signature verdict (L-COS-1); internal library call site, CoSignerPolicy.sol:72.
+    // The summarized signature verdict (L-COS-1); internal library call site, CoSignerPolicy.sol:84.
     function SignatureChecker.isValidSignatureNow(address signer, bytes32 hash, bytes memory signature) internal returns (bool)
         => sigVerdict(signer, hash, signature);
 
@@ -42,7 +42,7 @@ methods {
     function _.checkTransaction(address,address,uint256,bytes,SafePolicyGuardHarness.Operation,address,bytes,AccessSelector.T) external
         => DISPATCH [ CoSignerPolicy._ ] default NONDET;
 
-    // Policy to Safe (CoSignerPolicy.sol:53-65), both view and hence STATICCALLs: Safe v1.5.0's own body when `safe` is
+    // Policy to Safe (CoSignerPolicy.sol:65-78), both view and hence STATICCALLs: Safe v1.5.0's own body when `safe` is
     // that Safe, a havoced return with no state effect otherwise (L-COS-3).
     function _.nonce() external => DISPATCH [ RealSafeHarness._ ] default NONDET;
     function _.getTransactionHash(
@@ -53,8 +53,22 @@ methods {
     function getPolicy(address, address, bytes, SafePolicyGuardHarness.Operation) external returns (AccessSelector.T, address) envfree;
     function allowedCalls(address, uint256, bytes, SafePolicyGuardHarness.Operation) external returns (bool) envfree;
 
-    // Safe v1.5.0 reads.
+    // Reads W_COS_6 uses to close the policy's other pre-verdict reverts.
+    function coSigner.getCoSigner(address, address, AccessSelector.T) external returns (address) envfree;
     function realSafe.nonce() external returns (uint256) envfree;
+}
+
+// The guard's CALL into CoSignerPolicy, observed from the guard side: persistent so the capture survives the revert
+// that follows the policy's own. rc is the CALL's success flag.
+persistent ghost bool polCalled;
+persistent ghost uint256 polRc;
+
+hook CALL(uint g, address addr, uint value, uint argsOffset, uint argsLength, uint retOffset, uint retLength) uint rc {
+    if (executingContract == currentContract && addr == coSigner
+        && selector == sig:coSigner.checkTransaction(address,address,uint256,bytes,CoSignerPolicy.Operation,address,bytes,AccessSelector.T).selector) {
+        polCalled = true;
+        polRc = rc;
+    }
 }
 
 // `_decodeSelector` reverts `InvalidSelector` for 1-3 bytes of `data` (contracts/core/PolicyEngine.sol:247-255).
@@ -75,8 +89,8 @@ function moduleHookReaches(address safe, address to, bytes data, SafePolicyGuard
     require resolved == p;
 }
 
-// R-COS-6 (unconditional half): for any checkModuleTransaction whose resolved policy is CoSignerPolicy, the signature
-// the policy submits to SignatureChecker is empty.
+// R-COS-6: a module transaction whose resolved policy is CoSignerPolicy reverts, the policy call itself fails and the
+// signature verdict is never consulted. No verdict axiom: what the cosigner would accept no longer matters.
 rule R_COS_6(
     env e,
     address to,
@@ -85,40 +99,25 @@ rule R_COS_6(
     SafePolicyGuardHarness.Operation op,
     address module
 ) {
-    require !capCalled;
-
-    moduleHookReaches(e.msg.sender, to, data, op, coSigner);
-
-    checkModuleTransaction@withrevert(e, to, value, data, op, module);
-
-    assert capCalled => capSigLen == 0,
-        "on the module path CoSignerPolicy verifies the empty signature: the guard forwards an empty context";
-}
-
-// R-COS-6 (denial half, under the assumed axiom L-COS-2 that no code-less cosigner accepts the empty signature,
-// countersigned at SignatureChecker.sol:23-27): the same call reverts, with ERC-1271 the residual WAIVED-H-3.
-rule R_COS_6_denies(
-    env e,
-    address to,
-    uint256 value,
-    bytes data,
-    SafePolicyGuardHarness.Operation op,
-    address module,
-    bytes emptySig
-) {
-    require emptySig.length == 0;
-    require forall address s. forall bytes32 hh. !V[s][hh][emptySig];
+    // Safe v1.5.0 passes its caller, an enabled module, never 0 (ModuleManager.sol:104-107).
+    require module != 0;
+    require !capCalled && !polCalled;
 
     moduleHookReaches(e.msg.sender, to, data, op, coSigner);
 
     checkModuleTransaction@withrevert(e, to, value, data, op, module);
 
     assert lastReverted,
-        "a module transaction whose policy is CoSignerPolicy is always denied: the empty co-signature is never valid";
+        "a module transaction whose policy is CoSignerPolicy is always denied";
+    assert polCalled => polRc == 0,
+        "when the guard reaches CoSignerPolicy, the policy call fails: ModulePathUnsupported";
+    assert !capCalled,
+        "the denial comes before the signature verdict";
 }
 
-// R-COS-6 non-vacuity witness (W_COS_6), for both halves above: the module hook really does reach CoSignerPolicy's
-// signature check with an empty signature, which a scene whose DISPATCH never fires could not show.
+// R-COS-6 non-vacuity witness (W_COS_6): from the Safe in scene, with the nonce advanced and a cosigner configured for
+// the resolved access, so the module check is the only revert left before the verdict, the guard calls CoSignerPolicy
+// with a non-zero module, that call fails before the verdict, and the hook reverts.
 rule W_COS_6(
     env e,
     address to,
@@ -129,11 +128,18 @@ rule W_COS_6(
 ) {
     require checkingSafe() == 0 && checkingModule() == 0;
     require e.msg.sender == realSafe;
-    require realSafe.nonce() >= 1;
+    require module != 0;
+    require !capCalled && !polCalled;
     moduleHookReaches(e.msg.sender, to, data, op, coSigner);
+
+    // Closes the nonce underflow (CoSignerPolicy.sol:77) and NoCosignerConfigured (:82).
+    require realSafe.nonce() >= 1;
+    AccessSelector.T a; address p;
+    a, p = getPolicy(e.msg.sender, to, data, op);
+    require coSigner.getCoSigner(currentContract, realSafe, a) != 0;
 
     checkModuleTransaction@withrevert(e, to, value, data, op, module);
 
-    satisfy capCalled && capSigLen == 0,
-        "the module hook reaches CoSignerPolicy's signature check, with an empty signature";
+    satisfy lastReverted && polCalled && polRc == 0 && !capCalled,
+        "with only the module check left before the verdict, the policy call fails and the verdict is not consulted";
 }
