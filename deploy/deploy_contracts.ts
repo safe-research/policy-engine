@@ -36,7 +36,8 @@ const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccoun
     networks = {}
   }
 
-  const deployContract = async (contract: string, args: unknown[] = []) => {
+  // `key` is the entry `networks.json` records the address under. It defaults to the contract name.
+  const deployContract = async (contract: string, args: unknown[] = [], key: string = contract) => {
     const { address } = await deployments.deploy(contract, {
       from: deployer,
       args: args,
@@ -45,7 +46,7 @@ const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccoun
     })
     networks[chainId] = {
       ...networks[chainId],
-      [contract]: address
+      [key]: address
     }
 
     // Verify contracts
@@ -66,12 +67,15 @@ const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccoun
     return fs.writeFile('./networks.json', json, 'utf-8')
   }
 
-  // Guard
-  if (DEMO) {
-    await deployContract('AppSafePolicyGuard', [POLICIES_CONFIG_DELAY, POLICIES_CONFIG_EXPIRY])
-  } else {
-    await deployContract('SafePolicyGuard', [POLICIES_CONFIG_DELAY, POLICIES_CONFIG_EXPIRY])
-  }
+  // Guard. Each delay and expiry pair is a separate deployment at its own CREATE2 address, so it is
+  // recorded under its own key, named as in safe-modules-deployments, rather than replacing the
+  // guard of an earlier run with a different configuration.
+  const guard = DEMO ? 'AppSafePolicyGuard' : 'SafePolicyGuard'
+  await deployContract(
+    guard,
+    [POLICIES_CONFIG_DELAY, POLICIES_CONFIG_EXPIRY],
+    `${guard}-delay-${POLICIES_CONFIG_DELAY}-expiry-${POLICIES_CONFIG_EXPIRY}`
+  )
 
   // Policies
   await deployContract('AllowPolicy')
