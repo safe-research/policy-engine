@@ -3,7 +3,8 @@
 // the closed scene {AllowPolicy, DenyPolicy, OneTimeAllowPolicy, MockPolicyHarness} with
 // SafeMockHarness, GuardProbeResponderMock, SafeSlotMock and LibHarness.
 // Run by the conf/EngineConfig*.conf files other than conf/EngineConfigGate.conf, which runs the
-// summarized twin of four leaves of this file, specs/EngineConfigGate.spec (L-CFG-DECODE).
+// summarized twin of four leaves of this file and the W4 witnesses of W-CFG-1, specs/EngineConfigGate.spec
+// (L-CFG-DECODE).
 // File-wide: L-CFG-SCENE, L-CFG-LOOP (n <= 3), L-CFG-LOOP-N1 (n <= 1 twins), L-CFG-RECUR, L-CFG-PROBE,
 // L-CFG-GATE, L-CFG-SLOTMOCK, L-CFG-FRAME, L-ENV-TIME, L-POL-CTX-M, L-W0-SENDER.
 
@@ -705,52 +706,6 @@ rule W_CFG_1_W3(env e1, env e2, SafePolicyGuard.Configuration[] c) {
     requestConfiguration(e1, configurationRoot(c));
     applyConfiguration(e2, c);
     satisfy rootConfigured(e2.msg.sender, configurationRoot(c)) == 0;
-}
-
-// W-CFG-1 witnesses (W_CFG_1_W4a to W_CFG_1_W4d): the four guard-slot states of the calling Safe, one rule per state.
-function w4Setup(env e, SafePolicyGuard.Configuration[] c, uint256 gs, uint256 ms) {
-    require e.msg.value == 0;
-    require to_bytes32(gs) == GUARD_STORAGE_SLOT() && to_bytes32(ms) == MODULE_GUARD_STORAGE_SLOT();
-}
-
-// W-CFG-1 witness (W_CFG_1_W4a): neither slot holds this contract, and configureImmediately succeeds.
-rule W_CFG_1_W4a(env e, SafePolicyGuard.Configuration[] c, uint256 gs, uint256 ms) {
-    w4Setup(e, c, gs, ms);
-    address g = slotMock.slotAddress(gs);
-    address mg = slotMock.slotAddress(ms);
-    configureImmediately@withrevert(e, c);
-    bool reverted = lastReverted;
-    satisfy g != currentContract && mg != currentContract && !reverted;
-}
-
-// W-CFG-1 witness (W_CFG_1_W4b): the guard slot holds this contract beside a different module guard, and it reverts.
-rule W_CFG_1_W4b(env e, SafePolicyGuard.Configuration[] c, uint256 gs, uint256 ms) {
-    w4Setup(e, c, gs, ms);
-    address g = slotMock.slotAddress(gs);
-    address mg = slotMock.slotAddress(ms);
-    configureImmediately@withrevert(e, c);
-    bool reverted = lastReverted;
-    satisfy g == currentContract && mg != currentContract && mg != 0 && reverted;
-}
-
-// W-CFG-1 witness (W_CFG_1_W4c): the module-guard slot holds this contract beside a different guard, and it reverts.
-rule W_CFG_1_W4c(env e, SafePolicyGuard.Configuration[] c, uint256 gs, uint256 ms) {
-    w4Setup(e, c, gs, ms);
-    address g = slotMock.slotAddress(gs);
-    address mg = slotMock.slotAddress(ms);
-    configureImmediately@withrevert(e, c);
-    bool reverted = lastReverted;
-    satisfy g != currentContract && g != 0 && mg == currentContract && reverted;
-}
-
-// W-CFG-1 witness (W_CFG_1_W4d): both slots hold this contract, and it reverts.
-rule W_CFG_1_W4d(env e, SafePolicyGuard.Configuration[] c, uint256 gs, uint256 ms) {
-    w4Setup(e, c, gs, ms);
-    address g = slotMock.slotAddress(gs);
-    address mg = slotMock.slotAddress(ms);
-    configureImmediately@withrevert(e, c);
-    bool reverted = lastReverted;
-    satisfy g == currentContract && mg == currentContract && reverted;
 }
 
 // W-CFG-1 witness (W_CFG_1_W5): a clearing entry succeeds with no configure call and leaves the key at address(0).
