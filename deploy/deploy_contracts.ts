@@ -1,5 +1,4 @@
 import { DeployFunction } from 'hardhat-deploy/types'
-import { promises as fs } from 'node:fs'
 
 // How long a matured configuration change stays applicable for. Seven days by agreement; it is
 // independent of the delay and does not track it.
@@ -23,31 +22,17 @@ const SAFENET = {
   groupKeyY: process.env.SAFENET_GROUP_KEY_Y
 }
 
-type Networks = Record<string, Record<string, string>>
-
-const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccounts, deployments, network }) {
+// Deployed addresses are published in safe-modules-deployments, not recorded in this repository.
+const deploy: DeployFunction = async function ({ run, getNamedAccounts, deployments, network }) {
   const { deployer } = await getNamedAccounts()
-  const chainId = await getChainId()
 
-  let networks: Networks
-  try {
-    networks = JSON.parse(await fs.readFile('./networks.json', 'utf-8'))
-  } catch {
-    networks = {}
-  }
-
-  // `key` is the entry `networks.json` records the address under. It defaults to the contract name.
-  const deployContract = async (contract: string, args: unknown[] = [], key: string = contract) => {
+  const deployContract = async (contract: string, args: unknown[] = []) => {
     const { address } = await deployments.deploy(contract, {
       from: deployer,
       args: args,
       log: true,
       deterministicDeployment: true
     })
-    networks[chainId] = {
-      ...networks[chainId],
-      [key]: address
-    }
 
     // Verify contracts
     if (network.name !== 'hardhat' && network.name !== 'localhost' && process.env.ETHERSCAN_API_KEY) {
@@ -62,20 +47,12 @@ const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccoun
     }
   }
 
-  const recordNetworks = () => {
-    const json = JSON.stringify(networks, null, 2) + '\n'
-    return fs.writeFile('./networks.json', json, 'utf-8')
+  // Guard
+  if (DEMO) {
+    await deployContract('AppSafePolicyGuard', [POLICIES_CONFIG_DELAY, POLICIES_CONFIG_EXPIRY])
+  } else {
+    await deployContract('SafePolicyGuard', [POLICIES_CONFIG_DELAY, POLICIES_CONFIG_EXPIRY])
   }
-
-  // Guard. Each delay and expiry pair is a separate deployment at its own CREATE2 address, so it is
-  // recorded under its own key, named as in safe-modules-deployments, rather than replacing the
-  // guard of an earlier run with a different configuration.
-  const guard = DEMO ? 'AppSafePolicyGuard' : 'SafePolicyGuard'
-  await deployContract(
-    guard,
-    [POLICIES_CONFIG_DELAY, POLICIES_CONFIG_EXPIRY],
-    `${guard}-delay-${POLICIES_CONFIG_DELAY}-expiry-${POLICIES_CONFIG_EXPIRY}`
-  )
 
   // Policies
   await deployContract('AllowPolicy')
@@ -98,11 +75,6 @@ const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccoun
     ])
   } else {
     console.warn('Skipping SafenetPolicy: SAFENET_* environment variables are not set')
-  }
-
-  // Record the deployments
-  if (network.name !== 'hardhat') {
-    await recordNetworks()
   }
 }
 
