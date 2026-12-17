@@ -89,8 +89,9 @@ function moduleHookReaches(address safe, address to, bytes data, SafePolicyGuard
     require resolved == p;
 }
 
-// R-COS-6: a module transaction whose resolved policy is CoSignerPolicy reverts, the policy call itself fails and the
-// signature verdict is never consulted. No verdict axiom: what the cosigner would accept no longer matters.
+// R-COS-6: from any guard state, a module transaction whose resolved policy is CoSignerPolicy reverts and the signature
+// verdict is never consulted; if the guard reaches the policy, that call fails. That it is reached on normal entry is
+// R_COS_6_reached. No verdict axiom: what the cosigner would accept no longer matters.
 rule R_COS_6(
     env e,
     address to,
@@ -113,6 +114,34 @@ rule R_COS_6(
         "when the guard reaches CoSignerPolicy, the policy call fails: ModulePathUnsupported";
     assert !capCalled,
         "the denial comes before the signature verdict";
+}
+
+// R-COS-6 on the normal entry path: with the engine's sentinels clear and no ETH sent, the guard does call
+// CoSignerPolicy, that call fails and the verdict is never consulted. R_COS_6 proves the denial in every state, but
+// its policy-call assert is conditional, since an earlier revert (for example a stale sentinel) also denies.
+rule R_COS_6_reached(
+    env e,
+    address to,
+    uint256 value,
+    bytes data,
+    SafePolicyGuardHarness.Operation op,
+    address module
+) {
+    require checkingSafe() == 0 && checkingModule() == 0;
+    require e.msg.value == 0;
+    // A Safe is a contract, never address 0, which the guard rejects before resolving a policy.
+    require e.msg.sender != 0;
+    // A call to the guard itself is denied before any policy resolves (R-EC-17).
+    require to != currentContract;
+    require module != 0;
+    require !capCalled && !polCalled;
+
+    moduleHookReaches(e.msg.sender, to, data, op, coSigner);
+
+    checkModuleTransaction@withrevert(e, to, value, data, op, module);
+
+    assert lastReverted && polCalled && polRc == 0 && !capCalled,
+        "on normal entry the guard calls CoSignerPolicy, the call fails and the verdict is not consulted";
 }
 
 // R-COS-6 non-vacuity witness (W_COS_6): from the Safe in scene, with the nonce advanced and a cosigner configured for
