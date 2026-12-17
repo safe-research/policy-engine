@@ -215,10 +215,6 @@ npm run deploy -- <network>
 
 Note: Ensure proper configuration of delay parameters based on your security requirements. 
 
-Deployed addresses are not recorded in this repository. The guard, for each delay and expiry, and the
-policies are published per chain in
-[safe-modules-deployments](https://github.com/safe-global/safe-modules-deployments).
-
 ### `AppSafePolicyGuard` is for the demo only
 
 `SafePolicyGuard` is the guard intended for use. Setting the `DEMO` flag deploys `AppSafePolicyGuard`

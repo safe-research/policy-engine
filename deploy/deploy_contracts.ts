@@ -22,7 +22,6 @@ const SAFENET = {
   groupKeyY: process.env.SAFENET_GROUP_KEY_Y
 }
 
-// Deployed addresses are published in safe-modules-deployments, not recorded in this repository.
 const deploy: DeployFunction = async function ({ run, getNamedAccounts, deployments, network }) {
   const { deployer } = await getNamedAccounts()
 
