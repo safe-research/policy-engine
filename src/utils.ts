@@ -130,6 +130,42 @@ export function encodeIncreasedThresholdConfig(maxAbsentOwners: number): string 
 }
 
 /**
+ * Sorts `AllOfPolicy` children into the strictly ascending address order the policy requires.
+ * @param children The children, in any order.
+ */
+function sortAllOfChildren<T extends { policy: string }>(children: T[]): T[] {
+  return [...children].sort((a, b) => {
+    const [x, y] = [BigInt(a.policy), BigInt(b.policy)]
+    return x < y ? -1 : x > y ? 1 : 0
+  })
+}
+
+/**
+ * Encodes `AllOfPolicy` configuration data.
+ * @param children Each child policy with its own configuration data, in any order. They are sorted
+ *        by address, as the policy requires.
+ */
+export function encodeAllOfConfig(children: { policy: string; data?: BytesLike }[]): string {
+  const sorted = sortAllOfChildren(children)
+  return ethers.AbiCoder.defaultAbiCoder().encode(
+    ['address[]', 'bytes[]'],
+    [sorted.map(({ policy }) => policy), sorted.map(({ data }) => data ?? '0x')]
+  )
+}
+
+/**
+ * Encodes an `AllOfPolicy` context.
+ * @param children Each child policy with its own context, in any order. They are sorted by address
+ *        to match the order the children are configured and checked in.
+ */
+export function encodeAllOfContext(children: { policy: string; context?: BytesLike }[]): string {
+  return ethers.AbiCoder.defaultAbiCoder().encode(
+    ['bytes[]'],
+    [sortAllOfChildren(children).map(({ context }) => context ?? '0x')]
+  )
+}
+
+/**
  * Packs owner signatures into the blob Safe's `checkNSignatures` expects.
  * @param signatures The individual owner signatures.
  * @dev Safe requires ascending owner order, and rejects the blob outright otherwise.
