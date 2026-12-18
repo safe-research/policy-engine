@@ -1,5 +1,4 @@
 import { DeployFunction } from 'hardhat-deploy/types'
-import { promises as fs } from 'node:fs'
 
 // How long a matured configuration change stays applicable for. Seven days by agreement; it is
 // independent of the delay and does not track it.
@@ -23,18 +22,8 @@ const SAFENET = {
   groupKeyY: process.env.SAFENET_GROUP_KEY_Y
 }
 
-type Networks = Record<string, Record<string, string>>
-
-const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccounts, deployments, network }) {
+const deploy: DeployFunction = async function ({ run, getNamedAccounts, deployments, network }) {
   const { deployer } = await getNamedAccounts()
-  const chainId = await getChainId()
-
-  let networks: Networks
-  try {
-    networks = JSON.parse(await fs.readFile('./networks.json', 'utf-8'))
-  } catch {
-    networks = {}
-  }
 
   const deployContract = async (contract: string, args: unknown[] = []) => {
     const { address } = await deployments.deploy(contract, {
@@ -43,10 +32,6 @@ const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccoun
       log: true,
       deterministicDeployment: true
     })
-    networks[chainId] = {
-      ...networks[chainId],
-      [contract]: address
-    }
 
     // Verify contracts
     if (network.name !== 'hardhat' && network.name !== 'localhost' && process.env.ETHERSCAN_API_KEY) {
@@ -59,11 +44,6 @@ const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccoun
         console.error(`Verification failed for ${contract} at ${address}:`, error)
       }
     }
-  }
-
-  const recordNetworks = () => {
-    const json = JSON.stringify(networks, null, 2) + '\n'
-    return fs.writeFile('./networks.json', json, 'utf-8')
   }
 
   // Guard
@@ -94,11 +74,6 @@ const deploy: DeployFunction = async function ({ run, getChainId, getNamedAccoun
     ])
   } else {
     console.warn('Skipping SafenetPolicy: SAFENET_* environment variables are not set')
-  }
-
-  // Record the deployments
-  if (network.name !== 'hardhat') {
-    await recordNetworks()
   }
 }
 

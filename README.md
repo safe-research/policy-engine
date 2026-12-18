@@ -222,9 +222,9 @@ in its place — a subclass that exists so the Safe App demo can read configurat
 instead of running an indexer. To do that it widens `_allowedCalls` and overrides the configuration
 entry points.
 
-It is recorded in `networks.json` on mainnets as well as testnets, but **those deployments are
-demonstrations and must not be used in production.** It lives under `contracts/test/`, carries no
-tests, and is outside the [audited surface](#audits).
+It has been deployed on mainnets as well as testnets, but **those deployments are demonstrations
+and must not be used in production.** It lives under `contracts/test/`, carries no tests, and is
+outside the [audited surface](#audits).
 
 ## Audits
 
