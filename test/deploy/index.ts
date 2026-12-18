@@ -13,3 +13,4 @@ export { deploy as deployIncreasedThresholdPolicy } from './IncreasedThresholdPo
 export { deploy as deploySafenetPolicy } from './SafenetPolicy'
 export { deploy as deployMockPolicy } from './MockPolicy'
 export { deploy as deployTestERC20Token } from './TestERC20Token'
+export { deploy as deployTestERC1271Signer } from './TestERC1271Signer'
