@@ -1,7 +1,7 @@
 {
   "name": "@cc0x-group/policy-engine",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "license": "LGPL-3.0-only",
   "engines": {
     "node": ">=20"
