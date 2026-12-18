@@ -195,6 +195,31 @@ Removing the module guard works the same way, with `setModuleGuard(...)` as the 
 
 Note: If the Safe reactivates the guard, this policy should be removed. This needs `configureImmediately(...)` while no guard is installed — once either guard is set, `configureImmediately` reverts `GuardAlreadyEnabled` and the delay applies.
 
+## PQ Co-signing
+
+The owners' ECDSA signatures rely on secp256k1, which is no longer considered secure. A Safe can keep its ECDSA owners and also require a co-signature from a post-quantum (PQ) signer on every transaction, with [`CoSignerPolicy`](./contracts/policies/CoSignerPolicy.sol). The co-signer is an EIP-1271 contract, such as a leanSPHINCS signer or a 1-of-n Safe of them.
+
+### PQ-ready configuration
+
+- **Every access selector needs the co-signer.** Configure `CoSignerPolicy` on both operation fallback keys (`CALL` and `DELEGATECALL`). Where an explicit key has a policy of its own, configure an [`AllOfPolicy`](./contracts/policies/AllOfPolicy.sol) with `CoSignerPolicy` and that policy instead. A key without the co-signer is a bypass: the contracts do not enforce this, so configuration tooling must check it.
+- **`multiSend` batches.** Without an explicit `multiSend` key, a batch is a `DELEGATECALL` covered as a whole by its fallback key, with one co-signature. With plain `MultiSendPolicy` on the `multiSend` key, each sub-transaction is checked against its own key, and needs its own co-signature. `SafenetPolicy` attests once per nonce, so with Safenet, leave batches to the fallback key.
+- **Modules.** Module transactions carry no context, so `CoSignerPolicy` rejects them. To let a module through, give the keys it needs [`AllowedModulePolicy`](./contracts/policies/AllowedModulePolicy.sol) (which denies owner transactions), and only for a module whose own authorization is PQ-safe: the 4337 module, for example, only once every owner is a PQ signer.
+
+[`test/examples/pqReadySafe.spec.ts`](./test/examples/pqReadySafe.spec.ts) is a worked example with a co-signer Safe of leanSPHINCS signers. [`test/examples/pqSafenetSafe.spec.ts`](./test/examples/pqSafenetSafe.spec.ts) combines a leanSPHINCS co-signer with `SafenetPolicy` through `AllOfPolicy`, on both fallback keys. `SafenetPolicy` is not secure on its own (see [Security of `SafenetPolicy`](#security-of-safenetpolicy)); the co-signer is what keeps out an attacker who can forge its attestations.
+
+### PQ co-signing and configuration changes
+
+Configuration changes are not co-signed: `requestConfiguration`, `applyConfiguration` and `invalidateRoot` are authorized by the ECDSA owners alone, behind the guard's `DELAY`. An attacker who can forge a threshold of owners can request a configuration without the co-signer and apply it once the delay has passed. `invalidateRoot` alone does not stop this, because the attacker can request the root again as fast as the owners invalidate it.
+
+The delay is time to respond. During it, the owners must, with co-signed transactions, either:
+
+- rotate every owner to a PQ signer, so the attacker can no longer request roots, and then invalidate the malicious root; or
+- move the funds to a fresh Safe.
+
+A Safe **must** have a policy that allows one of these with a co-signature, as a way to break the deadlock against an attacker who can forge the ECDSA owners. Without one, the owners and the attacker can only keep invalidating and requesting the root, for as long as the Safe exists.
+
+The guard's `DELAY` must be long enough to spot a request and execute the co-signed response, so monitor `requestConfiguration` events. Safes that cannot commit to monitoring should use a guard deployed with a long delay.
+
 ## Deployment note
 
 Contracts compile for the **Cancun** EVM. `SafenetPolicy` depends on the vendored Safenet crypto libraries, which use `mcopy`, so chains that have not activated Cancun are not deployment targets. `SafenetPolicy` relies on secp256k1, which is no longer considered secure: see [Security of `SafenetPolicy`](#security-of-safenetpolicy).
