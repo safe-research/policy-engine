@@ -245,6 +245,10 @@ Deploy contracts:
 npm run deploy -- <network>
 ```
 
+The contracts are deployed with `CREATE2` through the [EIP-7997](https://eips.ethereum.org/EIPS/eip-7997) deterministic deployment factory at `0x4e59b44847b379578588920cA78FbF26c0B4956C`, so that they have the same addresses on all networks.
+
+The deployment fails on networks where the factory doesn't exist, or where the code at its address isn't the runtime code required by EIP-7997. The factory's keyless deployment transaction (see <https://github.com/Arachnid/deterministic-deployment-proxy>) is signed with secp256k1, so anyone able to forge secp256k1 signatures could deploy a different contract at the factory address first. Only deploy to networks where the factory is a predeploy or is already deployed.
+
 Note: Ensure proper configuration of delay parameters based on your security requirements. 
 
 ### `AppSafePolicyGuard` is for the demo only
